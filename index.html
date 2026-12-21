@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Space Snake</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #05060f;
+    color: #e8ecff;
+    font-family: "Trebuchet MS", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    touch-action: none;
+  }
+  h1 {
+    font-size: 2.2rem;
+    letter-spacing: 4px;
+    margin-bottom: 8px;
+    background: linear-gradient(90deg, #7df9ff, #b388ff, #ff80ab);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  #hud {
+    display: flex;
+    gap: 32px;
+    font-size: 1.1rem;
+    margin-bottom: 10px;
+  }
+  #hud span { color: #7df9ff; font-weight: bold; }
+  #wrap { position: relative; }
+  canvas {
+    display: block;
+    border: 2px solid #2a2f5c;
+    border-radius: 10px;
+    box-shadow: 0 0 30px rgba(125, 249, 255, 0.15);
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 6, 15, 0.75);
+    border-radius: 10px;
+    text-align: center;
+    padding: 20px;
+  }
+  #overlay.hidden { display: none; }
+  #overlay h2 { font-size: 2rem; margin-bottom: 10px; color: #ff80ab; }
+  #overlay p { margin: 6px 0; line-height: 1.4; }
+  button {
+    margin-top: 16px;
+    padding: 12px 30px;
+    font-size: 1.1rem;
+    font-weight: bold;
+    border: none;
+    border-radius: 30px;
+    background: linear-gradient(90deg, #7df9ff, #b388ff);
+    color: #05060f;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.15); }
+  #help { margin-top: 10px; font-size: 0.9rem; color: #8a90c0; }
+</style>
+</head>
+<body>
+  <h1>SPACE SNAKE</h1>
+  <div id="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Best: <span id="best">0</span></div>
+  </div>
+  <div id="wrap">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <h2 id="title">Ready for launch?</h2>
+      <p id="message">Steer your space snake and eat the glowing planets.<br>Don't hit the walls or your own tail!</p>
+      <button id="startBtn">Start</button>
+    </div>
+  </div>
+  <div id="help">Arrow keys or WASD to move · Space to pause · Swipe on phones</div>
+
+<script>
+(() => {
+  // ----- Settings -----
+  const CELLS = 20;          // the board is 20 x 20 squares
+  const START_SPEED = 140;   // milliseconds per move (lower = faster)
+  const MIN_SPEED = 60;      // fastest the snake can get
+  const SPEED_STEP = 4;      // how much faster it gets per planet
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const overlay = document.getElementById("overlay");
+  const titleEl = document.getElementById("title");
+  const messageEl = document.getElementById("message");
+  const startBtn = document.getElementById("startBtn");
+
+  let size, cell;
+  function resize() {
+    size = Math.min(window.innerWidth - 30, window.innerHeight - 170, 600);
+    size = Math.max(size, 260);
+    cell = Math.floor(size / CELLS);
+    size = cell * CELLS;
+    canvas.width = size;
+    canvas.height = size;
+    makeStars();
+    draw();
+  }
+
+  // ----- Background stars -----
+  let stars = [];
+  function makeStars() {
+    stars = [];
+    for (let i = 0; i < 90; i++) {
+      stars.push({
+        x: Math.random() * size,
+        y: Math.random() * size,
+        r: Math.random() * 1.6 + 0.3,
+        twinkle: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  // ----- Planet colors -----
+  const PLANETS = [
+    { body: "#ff8a65", ring: false },
+    { body: "#4fc3f7", ring: true },
+    { body: "#ba68c8", ring: false },
+    { body: "#ffd54f", ring: true },
+    { body: "#81c784", ring: false }
+  ];
+
+  // ----- Game state -----
+  let snake, dir, nextDir, food, score, speed, running, paused, lastMove;
+  let particles = [];
+  let best = 0;
+  try { best = Number(localStorage.getItem("spaceSnakeBest")) || 0; } catch (e) {}
+  bestEl.textContent = best;
+
+  function reset() {
+    const mid = Math.floor(CELLS / 2);
+    snake = [
+      { x: mid, y: mid },
+      { x: mid - 1, y: mid },
+      { x: mid - 2, y: mid }
+    ];
+    dir = { x: 1, y: 0 };
+    nextDir = dir;
+    score = 0;
+    speed = START_SPEED;
+    particles = [];
+    scoreEl.textContent = 0;
+    placeFood();
+  }
+
+  function placeFood() {
+    let spot;
+    do {
+      spot = {
+        x: Math.floor(Math.random() * CELLS),
+        y: Math.floor(Math.random() * CELLS)
+      };
+    } while (snake.some(s => s.x === spot.x && s.y === spot.y));
+    spot.planet = PLANETS[Math.floor(Math.random() * PLANETS.length)];
+    food = spot;
+  }
+
+  function start() {
+    reset();
+    running = true;
+    paused = false;
+    overlay.classList.add("hidden");
+    lastMove = performance.now();
+  }
+
+  function gameOver() {
+    running = false;
+    if (score > best) {
+      best = score;
+      bestEl.textContent = best;
+      try { localStorage.setItem("spaceSnakeBest", best); } catch (e) {}
+      titleEl.textContent = "New record!";
+    } else {
+      titleEl.textContent = "Crash landing!";
+    }
+    messageEl.innerHTML = "You ate <b>" + score + "</b> planet" + (score === 1 ? "" : "s") + ".";
+    startBtn.textContent = "Play again";
+    overlay.classList.remove("hidden");
+  }
+
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    if (paused) {
+      titleEl.textContent = "Paused";
+      messageEl.textContent = "Press Space to keep going.";
+      startBtn.textContent = "Resume";
+      overlay.classList.remove("hidden");
+    } else {
+      overlay.classList.add("hidden");
+      lastMove = performance.now();
+    }
+  }
+
+  // ----- Moving the snake -----
+  function step() {
+    dir = nextDir;
+    const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+    const hitWall = head.x < 0 || head.y < 0 || head.x >= CELLS || head.y >= CELLS;
+    const hitSelf = snake.some(s => s.x === head.x && s.y === head.y);
+    if (hitWall || hitSelf) {
+      gameOver();
+      return;
+    }
+
+    snake.unshift(head);
+
+    if (head.x === food.x && head.y === food.y) {
+      score++;
+      scoreEl.textContent = score;
+      speed = Math.max(MIN_SPEED, speed - SPEED_STEP);
+      burst(food.x, food.y, food.planet.body);
+      placeFood();
+    } else {
+      snake.pop();
+    }
+  }
+
+  // ----- Sparkles when you eat a planet -----
+  function burst(cx, cy, color) {
+    for (let i = 0; i < 18; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const power = Math.random() * 3 + 1;
+      particles.push({
+        x: (cx + 0.5) * cell,
+        y: (cy + 0.5) * cell,
+        vx: Math.cos(angle) * power,
+        vy: Math.sin(angle) * power,
+        life: 1,
+        color
+      });
+    }
+  }
+
+  // ----- Drawing -----
+  function draw(time = 0) {
+    // space background
+    ctx.fillStyle = "#070918";
+    ctx.fillRect(0, 0, size, size);
+
+    // twinkling stars
+    for (const s of stars) {
+      const glow = 0.5 + 0.5 * Math.sin(time / 600 + s.twinkle);
+      ctx.globalAlpha = 0.3 + glow * 0.7;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    if (!snake) return;
+
+    // planet (food)
+    const fx = (food.x + 0.5) * cell;
+    const fy = (food.y + 0.5) * cell;
+    const pulse = 1 + Math.sin(time / 200) * 0.08;
+    const r = cell * 0.38 * pulse;
+    ctx.shadowColor = food.planet.body;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = food.planet.body;
+    ctx.beginPath();
+    ctx.arc(fx, fy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    if (food.planet.ring) {
+      ctx.strokeStyle = "rgba(255,255,255,0.8)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, r * 1.6, r * 0.5, -0.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // snake body: a glowing comet tail
+    for (let i = snake.length - 1; i >= 0; i--) {
+      const s = snake[i];
+      const t = i / Math.max(snake.length - 1, 1);   // 0 at head, 1 at tail
+      const hue = 185 + t * 120;                      // cyan -> purple -> pink
+      const segR = cell * (0.56 - t * 0.2);
+      ctx.shadowColor = `hsl(${hue}, 100%, 65%)`;
+      ctx.shadowBlur = i === 0 ? 20 : 10;
+      ctx.fillStyle = `hsl(${hue}, 100%, ${i === 0 ? 75 : 62}%)`;
+      ctx.beginPath();
+      ctx.arc((s.x + 0.5) * cell, (s.y + 0.5) * cell, segR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+
+    // eyes on the head
+    const h = snake[0];
+    const hx = (h.x + 0.5) * cell;
+    const hy = (h.y + 0.5) * cell;
+    const side = { x: -dir.y, y: dir.x };
+    ctx.fillStyle = "#05060f";
+    for (const k of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(
+        hx + dir.x * cell * 0.15 + side.x * cell * 0.17 * k,
+        hy + dir.y * cell * 0.15 + side.y * cell * 0.17 * k,
+        cell * 0.07, 0, Math.PI * 2
+      );
+      ctx.fill();
+    }
+
+    // sparkles
+    for (const p of particles) {
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ----- Main loop -----
+  function loop(time) {
+    if (running && !paused && time - lastMove >= speed) {
+      lastMove = time;
+      step();
+    }
+    for (const p of particles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life -= 0.03;
+    }
+    particles = particles.filter(p => p.life > 0);
+    draw(time);
+    requestAnimationFrame(loop);
+  }
+
+  // ----- Controls -----
+  function turn(x, y) {
+    // stop the snake from turning straight back into itself
+    if (x === -dir.x && y === -dir.y) return;
+    nextDir = { x, y };
+  }
+
+  document.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (k === "arrowup" || k === "w") turn(0, -1);
+    else if (k === "arrowdown" || k === "s") turn(0, 1);
+    else if (k === "arrowleft" || k === "a") turn(-1, 0);
+    else if (k === "arrowright" || k === "d") turn(1, 0);
+    else if (k === " ") {
+      if (running) togglePause(); else start();
+    } else if (k === "enter" && !running) start();
+    else return;
+    e.preventDefault();
+  });
+
+  // swipe controls for phones and tablets
+  let touchStart = null;
+  canvas.addEventListener("touchstart", e => {
+    touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+  canvas.addEventListener("touchend", e => {
+    if (!touchStart) return;
+    const dx = e.changedTouches[0].clientX - touchStart.x;
+    const dy = e.changedTouches[0].clientY - touchStart.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
+    if (Math.abs(dx) > Math.abs(dy)) turn(dx > 0 ? 1 : -1, 0);
+    else turn(0, dy > 0 ? 1 : -1);
+    touchStart = null;
+  });
+
+  startBtn.addEventListener("click", () => {
+    if (running && paused) togglePause(); else start();
+  });
+
+  window.addEventListener("resize", resize);
+  resize();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
